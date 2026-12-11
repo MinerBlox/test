@@ -1,0 +1,6 @@
+mirror-assets/
+.env*
+.dev.vars*
+node_modules/
+roseland-play*.html
+*game-data*.json

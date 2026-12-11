@@ -1,4 +1,5 @@
-import { gamePage, adminPage } from "./pages.js";
+import { adminPage } from "./pages.js";
+import { gatePage, missingMirror, isMirrorAsset, serveMirror, daily, reveals } from "./mirror.js";
 import { validateGame } from "./logic.js";
 const headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff","X-Robots-Tag":"noindex, nofollow","Content-Security-Policy":"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"};
 const json=(data,status=200,extra={})=>new Response(JSON.stringify(data),{status,headers:{...headers,"Content-Type":"application/json; charset=utf-8",...extra}});
@@ -14,7 +15,10 @@ export default {async fetch(req,env){try{
  if(p==="/robots.txt")return new Response("User-agent: *\nDisallow: /\n",{headers});
  if(!env.ADMIN_PASSWORD||!env.PLAYER_CODE||env.ADMIN_PASSWORD===env.PLAYER_CODE||env.ADMIN_PASSWORD.length<16||env.PLAYER_CODE.length<12)return json({error:"Configure distinct ADMIN_PASSWORD (16+ characters) and PLAYER_CODE (12+ characters) secrets first."},503);
  if(method!=="GET"&&method!=="HEAD"&&req.headers.get("Origin")!==u.origin)return json({error:"Invalid origin"},403);
- if(method==="GET"&&p==="/")return html(gamePage);
+ if((method==="GET"||method==="HEAD")&&p==="/"){
+  if(!await authenticated(req,env,"player")&&!await authenticated(req,env,"admin"))return gatePage();
+  return serveMirror(req,env,p);
+ }
  if(method==="GET"&&(p==="/admin"||p==="/admin/"))return html(adminPage);
  if(method==="POST"&&p==="/api/access")return login(req,env,"player");
  if(method==="POST"&&p==="/api/admin/login")return login(req,env,"admin");
@@ -27,6 +31,16 @@ export default {async fetch(req,env){try{
   if(!await authenticated(req,env,"admin"))return json({error:"Admin login required"},401);
   if(method==="GET"){const row=await env.DB.prepare("SELECT data FROM game WHERE id=1").first();return json(row?JSON.parse(row.data):{title:"Roseland Dive",secs:25,qs:[]});}
   if(method==="PUT"){const raw=await req.text();if(raw.length>400000)return json({error:"Game is too large"},413);let game;try{game=validateGame(JSON.parse(raw));}catch(e){return json({error:e.message},400);}await env.DB.prepare("INSERT INTO game (id,data) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data").bind(JSON.stringify(game)).run();return json({ok:true});}
+ }
+ // Original game API compatibility: custom data only, never proxy upstream.
+ if(p.startsWith("/api/")||isMirrorAsset(p)){
+  if(!await authenticated(req,env,"player")&&!await authenticated(req,env,"admin"))return json({error:"Invite required"},401);
+  if(method==="GET"&&(p==="/api/today"||p==="/api/reveal"||p.startsWith("/api/reveal/")||/^\/api\/(?:today|daily)(?:\/[^/]+)?\/reveal(?:\/|$)/.test(p))){
+   const row=await env.DB.prepare("SELECT data FROM game WHERE id=1").first();if(!row)return json({error:"No game published yet"},404);
+   const game=JSON.parse(row.data);return json(p==="/api/today"?daily(game):reveals(game));
+  }
+  if(method==="GET"&&p==="/api/announcements/current")return json({announcement:null,expiresAt:"2099-12-31T00:00:00Z"});
+  if((method==="GET"||method==="HEAD")&&isMirrorAsset(p))return serveMirror(req,env,p);
  }
  return json({error:"Not found"},404);
 }catch(e){console.error("Roseland request failed",e);return json({error:"Server unavailable or database not configured"},500);}}};
