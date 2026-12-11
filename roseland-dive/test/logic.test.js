@@ -1,0 +1,5 @@
+import test from "node:test";import assert from "node:assert/strict";import {judge,validateGame} from "../src/logic.js";
+const answer=(t,k="s",al=[])=>({t,k,al});
+test("aliases and typos require confirmation",()=>{const q={q:"Sport",a:[answer("Kubb","k"),answer("Athletics","r",["Running"]),answer("Allen")]};for(const [input,expected] of [["kub","Kubb"],["alen","Allen"],["running","Athletics"]]){const r=judge(q,input);assert.equal(r.type,"suggest");assert.equal(r.answer.t,expected);}assert.equal(judge(q,"Kubb").type,"hit");});
+test("first name and room number require confirmation",()=>{assert.equal(judge({q:"Name someone who is/was in our year",a:[answer("Ava Example","r")]},"Ava").type,"suggest");assert.equal(judge({q:"Room",a:[answer("Room 24")]},"24").type,"suggest");assert.equal(judge({q:"Room",a:[answer("Room 24")]},"23").type,"miss");});
+test("ambiguity, invalid data",()=>{assert.equal(judge({q:"Example",a:[answer("Cat"),answer("Car")]},"Cap").type,"miss");assert.throws(()=>validateGame({qs:[]}));});
