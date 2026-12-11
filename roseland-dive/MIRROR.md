@@ -21,3 +21,7 @@ The Worker now supports a **static frontend bundle**, rather than the previous i
 All game data stays in the existing D1 database. The Worker serves only local static assets and custom API responses, not any original account, entitlement, paid dive or purchase endpoint. No upstream requests are forwarded. The browser CSP restricts cross-origin connections and executable assets; third-party embeds may be blocked. The private admin UI is unchanged. The root returns a setup error if no authorised mirror bundle is installed.
 
 The original engine is not included in this repository. A licensed export and deployment are prerequisites, and live compatibility is not yet verified.
+
+## HAR importer (development only)
+
+The preparation command also accepts a locally held, authorised Daily Dive HAR instead of a directory. It checks all modern script, stylesheet and font references in the page and excludes third-party traffic, request metadata and original API responses. Do not commit the HAR or extracted assets. The captured frontend is not distributed by this project. Browser and live deployment verification are still required.

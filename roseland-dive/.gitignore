@@ -4,3 +4,5 @@ mirror-assets/
 node_modules/
 roseland-play*.html
 *game-data*.json
+
+*.har
