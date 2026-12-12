@@ -1,11 +1,13 @@
 import { adminPage } from "./pages.js";
 import { isMirrorAsset, serveMirror, daily, reveals } from "./mirror.js";
-import { validateGame } from "./logic.js";
+import { validateGame, displayTitle } from "./logic.js";
 import { validDate, findDive, listDives, publish, saveArchive } from "./archive.js";
 import { archiveClient, archiveAdmin } from "./archive-ui.js";
 const headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff","X-Robots-Tag":"noindex, nofollow","Content-Security-Policy":"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"};
 const json=(data,status=200,extra={})=>new Response(JSON.stringify(data),{status,headers:{...headers,"Content-Type":"application/json; charset=utf-8",...extra}});
 const html=(data)=>new Response(data,{headers:{...headers,"Content-Type":"text/html; charset=utf-8"}});
+// Update only the old product name in the locally generated frontend.
+const brand=s=>s.replace(/ROSELAND DIVE/g,"CUSTOM DIVE").replace(/Roseland Dive/g,"Custom Dive").replace(/Roseland dive/g,"Custom dive").replace(/roseland dive/g,"custom dive");
 const digest=async(s)=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s))),x=>x.toString(16).padStart(2,"0")).join("");
 function equal(a,b){if(typeof a!=="string"||typeof b!=="string"||a.length!==b.length)return false;let v=0;for(let i=0;i<a.length;i++)v|=a.charCodeAt(i)^b.charCodeAt(i);return v===0;}
 async function token(secret,role,exp){const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);return Array.from(new Uint8Array(await crypto.subtle.sign("HMAC",k,new TextEncoder().encode(role+"."+exp))),x=>x.toString(16).padStart(2,"0")).join("");}
@@ -24,7 +26,7 @@ export default {async fetch(req,env){try{
   const entry=await findDive(env.DB,date);if(!entry)return json({error:"Dive not found"},404);
 
   const result=await serveMirror(req,env,p);if(!result.ok||method==="HEAD")return result;
-  const original=await result.text();const changed=original.replace(/<head(?:\s[^>]*)?>/i,m=>m+'<script src="/rd-mirror/archive.js"></script>');
+  const original=brand(await result.text());const changed=original.replace(/<head(?:\s[^>]*)?>/i,m=>m+'<script src="/rd-mirror/archive.js"></script>');
   const h=new Headers(result.headers);h.delete("Content-Length");h.delete("Content-Encoding");return new Response(changed,{status:result.status,headers:h});
  }
  if(method==="GET"&&p==="/rd-mirror/archive.js")return new Response(archiveClient,{headers:{...headers,"Content-Type":"application/javascript; charset=utf-8"}});
@@ -39,7 +41,7 @@ export default {async fetch(req,env){try{
  }
  if(p==="/api/admin/game"){
   if(!await authenticated(req,env,"admin"))return json({error:"Admin login required"},401);
-  if(method==="GET"){const row=await env.DB.prepare("SELECT data FROM game WHERE id=1").first();return json(row?JSON.parse(row.data):{title:"Roseland Dive",secs:25,qs:[]});}
+  if(method==="GET"){const row=await env.DB.prepare("SELECT data FROM game WHERE id=1").first();const game=row?JSON.parse(row.data):{title:"Custom Dive",secs:25,qs:[]};game.title=displayTitle(game.title);return json(game);}
   if(method==="PUT"){const raw=await req.text();if(raw.length>400000)return json({error:"Game is too large"},413);let game;try{game=validateGame(JSON.parse(raw));}catch(e){return json({error:e.message},400);}await publish(env.DB,game);return json({ok:true});}
  }
  if(p==="/api/admin/archive"&&method==="PUT"){
@@ -53,7 +55,11 @@ export default {async fetch(req,env){try{
    const entry=await findDive(env.DB,date);if(!entry)return json({error:"No game published yet"},404);return json(p==="/api/today"?daily(entry.game):reveals(entry.game));
   }
   if(method==="GET"&&p==="/api/announcements/current")return json({announcement:null,expiresAt:"2099-12-31T00:00:00Z"});
-  if((method==="GET"||method==="HEAD")&&isMirrorAsset(p))return serveMirror(req,env,p);
+  if((method==="GET"||method==="HEAD")&&isMirrorAsset(p)){
+   const result=await serveMirror(req,env,p);
+   if(p!=="/rd-mirror/runtime.js"||method==="HEAD"||!result.ok)return result;
+   const h=new Headers(result.headers);h.delete("Content-Length");h.delete("Content-Encoding");return new Response(brand(await result.text()),{status:result.status,headers:h});
+  }
  }
  return json({error:"Not found"},404);
 }catch(e){console.error("Roseland request failed",e);return json({error:"Server unavailable or database not configured"},500);}}};

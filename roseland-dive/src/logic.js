@@ -1,10 +1,11 @@
 export const tiers={p:{name:"Plankton",pts:10,color:"#94a8c3"},c:{name:"Too Clever",pts:15,color:"#e5a7e9"},s:{name:"Schooler",pts:30,color:"#44d4e9"},r:{name:"Rare",pts:60,color:"#ff666a"},d:{name:"Deep Cut",pts:85,color:"#aa8aff"},k:{name:"Krillion",pts:100,color:"#ffd266"}};
+export function displayTitle(title){return typeof title==="string"&&/^roseland dive$/i.test(title.trim())?"Custom Dive":title;}
 export function validateGame(raw){
  const g=raw?.game??raw;
  if(!g||!Array.isArray(g.qs)||g.qs.length!==7)throw Error("Exactly seven questions are required.");
  const str=(s,max)=>{if(typeof s!=="string"||!s.trim()||s.length>max)throw Error("Invalid or empty text");return s.trim();};
  const aliases=(a)=>{if(a==null)return [];if(!Array.isArray(a)||a.length>100)throw Error("Invalid aliases");return a.map(x=>str(x,160));};
- return {title:str(g.title||"Roseland Dive",80),secs:25,qs:g.qs.map(q=>{
+ return {title:str(displayTitle(g.title)||"Custom Dive",80),secs:25,qs:g.qs.map(q=>{
  if(!Array.isArray(q.a)||!q.a.length||q.a.length>2000)throw Error("Each question needs 1–2000 answers.");
  return {q:str(q.q,350),a:q.a.map(a=>{if(!Object.hasOwn(tiers,a.k))throw Error("Unknown rarity");return {t:str(a.t,160),k:a.k,al:aliases(a.al),suggest:aliases(a.suggest),quip:a.quip?str(a.quip,500):""};})};})};
 }
