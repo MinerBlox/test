@@ -1,8 +1,8 @@
-import { adminPage } from "./pages.js";
+import { adminPage } from "./admin.js";
 import { isMirrorAsset, serveMirror, daily, reveals } from "./mirror.js";
 import { validateGame, displayTitle, submitAnswer } from "./logic.js";
-import { validDate, findDive, listDives, publish, saveArchive } from "./archive.js";
-import { archiveClient, archiveAdmin } from "./archive-ui.js";
+import { todayUK, current, validDate, findDive, listDives, publish, saveArchive, editDive, createDive } from "./archive.js";
+import { archiveClient } from "./archive-ui.js";
 import { patchRuntime } from "./runtime-fix.js";
 const headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff","X-Robots-Tag":"noindex, nofollow","Content-Security-Policy":"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"};
 const json=(data,status=200,extra={})=>new Response(JSON.stringify(data),{status,headers:{...headers,"Content-Type":"application/json; charset=utf-8",...extra}});
@@ -32,13 +32,31 @@ export default {async fetch(req,env){try{
  }
  if(method==="GET"&&p==="/rd-mirror/archive.js")return new Response(archiveClient,{headers:{...headers,"Content-Type":"application/javascript; charset=utf-8"}});
  if(method==="GET"&&p==="/api/dives")return json({dives:await listDives(env.DB)});
- if(method==="GET"&&(p==="/admin"||p==="/admin/"))return html(adminPage.replace("</body>","<script>"+archiveAdmin+"</script></body>"));
+ if(method==="GET"&&(p==="/admin"||p==="/admin/"))return html(adminPage);
  // Backwards compatibility for old player clients; no access code needed.
  if(method==="POST"&&p==="/api/access")return json({ok:true});
  if(method==="POST"&&p==="/api/admin/login")return login(req,env,"admin");
  if(method==="POST"&&p==="/api/admin/logout")return json({ok:true},200,{"Set-Cookie":"rd_admin=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0"});
  if(p==="/api/game"&&method==="GET"){
   const entry=await findDive(env.DB,date);if(!entry)return json({error:"No game published yet"},404);return json(entry.game);
+ }
+ // Authenticated dated editor: reads and writes target the chosen edition.
+ if(p==="/api/admin/dives"&&method==="GET"){
+  if(!await authenticated(req,env,"admin"))return json({error:"Admin login required"},401);
+  return json({today:todayUK(),dives:await listDives(env.DB)});
+ }
+ if(p==="/api/admin/dive"){
+  if(!await authenticated(req,env,"admin"))return json({error:"Admin login required"},401);
+  if(!date)return json({error:"Choose a dive date"},400);
+  if(method==="GET"){
+   const entry=await findDive(env.DB,date);if(!entry)return json({error:"Dive not found"},404);
+   return json({...entry,current:(await current(env.DB))?.date===date});
+  }
+  if(method==="POST"||method==="PUT"){
+   const raw=await req.text();if(raw.length>400000)return json({error:"Game is too large"},413);
+   try{const game=validateGame(JSON.parse(raw));if(method==="POST")await createDive(env.DB,date,game);else await editDive(env.DB,date,game);return json({ok:true,date,current:(await current(env.DB))?.date===date});}
+   catch(e){return json({error:e.message},400);}
+  }
  }
  if(p==="/api/admin/game"){
   if(!await authenticated(req,env,"admin"))return json({error:"Admin login required"},401);
