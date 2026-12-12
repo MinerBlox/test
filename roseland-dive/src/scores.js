@@ -35,7 +35,8 @@ export async function decide(db,browser,id,name,publish){
 export function summarize(rows,score,browser){
  const others=rows.filter(r=>r.browser!==browser),dist=Array(15).fill(0);
  for(const r of rows)dist[Math.min(14,Math.floor(r.score/50))]++;
- return {players:others.length,betterThan:others.length?Math.round(100*others.filter(r=>r.score<score).length/others.length):null,dist};
+ const mean=rows.length?rows.reduce((n,r)=>n+r.score,0)/rows.length:0;const spread=rows.length?Math.sqrt(rows.reduce((n,r)=>n+(r.score-mean)**2,0)/rows.length):0;
+ return {mean,spread,sampleSize:rows.length,players:others.length,betterThan:others.length?Math.round(100*others.filter(r=>r.score<score).length/others.length):null,dist};
 }
 export async function comparison(db,date,browser,score){
  const data=await db.prepare("SELECT browser,score FROM dive_runs WHERE edition_date=? AND kind='first'").bind(date).all();
@@ -52,5 +53,28 @@ export async function playHistory(db,date,kind,offset=0){
  const where=["1=1"],args=[];if(date){where.push("edition_date=?");args.push(date)}if(["first","replay","past"].includes(kind)){where.push("kind=?");args.push(kind)}
  const filter=where.join(" AND "), count=await db.prepare("SELECT COUNT(*) AS total FROM dive_runs WHERE "+filter).bind(...args).first();
  const rows=await db.prepare("SELECT * FROM dive_runs WHERE "+filter+" ORDER BY played_at DESC LIMIT 50 OFFSET ?").bind(...args,offset).all();
- return {total:count?.total||0,runs:(rows.results||[]).map(decode)};
+ return {total:count?.total||0,runs:(rows.results||[]).map(r=>({...decode(r),browser:r.browser}))};
+}
+
+// Administrative corrections preserve what the player originally submitted.
+export function correctRound(results,index,patch){
+ if(!Array.isArray(results)||results.length!==7||!Number.isInteger(index)||index<0||index>=7)throw Error("Invalid round");
+ const old=results[index], k=patch?.rarity;
+ if(k!=="miss"&&!Object.hasOwn(tiers,k))throw Error("Invalid rarity");
+ const answer=typeof patch.answer==="string"?patch.answer.trim():"";
+ if(k!=="miss"&&(!answer||answer.length>160))throw Error("Enter a corrected answer (1–160 characters)");
+ const reason=typeof patch.reason==="string"?patch.reason.trim().slice(0,300):"";
+ const original=old.adminCorrection?.original||{answer:old.answer,displayAnswer:old.displayAnswer,tier:old.tier,score:old.score,quip:old.quip};
+ const next={...old,answer:k==="miss"?null:answer,displayAnswer:k==="miss"?null:answer,tier:k==="miss"?null:native[k],score:k==="miss"?0:tiers[k].pts,quip:old.answer===answer?old.quip||"":"",adminCorrection:{original,reason,at:new Date().toISOString()}};
+ const rounds=results.map((r,i)=>i===index?next:r);
+ return {rounds,score:rounds.reduce((n,r)=>n+r.score,0)};
+}
+export async function editRun(db,browser,id,index,patch){
+ if(!validBrowser(browser)||!validRun(id))throw Error("Invalid run");
+ const row=await db.prepare("SELECT * FROM dive_runs WHERE browser=? AND run_id=?").bind(browser,id).first();
+ if(!row)throw Error("Run not found");
+ const {rounds,score}=correctRound(JSON.parse(row.results),index,patch);
+ const write=await db.prepare("UPDATE dive_runs SET score=?,results=? WHERE browser=? AND run_id=? AND results=?").bind(score,JSON.stringify(rounds),browser,id,row.results).run();
+ if(write.meta?.changes!==1)throw Error("This result changed. Refresh and retry.");
+ return ownRun(db,browser,id);
 }

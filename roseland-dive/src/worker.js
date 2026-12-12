@@ -5,7 +5,7 @@ import { todayUK, current, validDate, findDive, listDives, publish, saveArchive,
 import { archiveClient } from "./archive-ui.js";
 import { patchRuntime } from "./runtime-fix.js";
 import { scoreClient, historyAdmin } from "./score-ui.js";
-import { validBrowser, validRun, ownFirst, ownRun, finishRun, decide, comparison, leaderboard, playHistory } from "./scores.js";
+import { validBrowser, validRun, ownFirst, ownRun, finishRun, decide, comparison, leaderboard, playHistory, editRun } from "./scores.js";
 const headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff","X-Robots-Tag":"noindex, nofollow","Content-Security-Policy":"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"};
 const json=(data,status=200,extra={})=>new Response(JSON.stringify(data),{status,headers:{...headers,"Content-Type":"application/json; charset=utf-8",...extra}});
 const html=(data)=>new Response(data,{headers:{...headers,"Content-Type":"text/html; charset=utf-8"}});
@@ -44,7 +44,7 @@ export default {async fetch(req,env){try{
   if(method==="GET"&&p==="/api/scores/board"){
    const id=u.searchParams.get("run"),run=validRun(id)?await ownRun(env.DB,browser,id):null;
    const score=run?.date===entry.date?run.score:0;
-   return json({date:entry.date,comparison:await comparison(env.DB,entry.date,browser,score),leaderboard:await leaderboard(env.DB,entry.date)},200,extra);
+   return json({date:entry.date,run:run?.date===entry.date?run:null,comparison:await comparison(env.DB,entry.date,browser,score),leaderboard:await leaderboard(env.DB,entry.date)},200,extra);
   }
   if(method==="POST"&&(p==="/api/scores/finish"||p==="/api/scores/decision")){
    const raw=await req.text();if(raw.length>24000)return json({error:"Request too large"},413,extra);
@@ -55,6 +55,11 @@ export default {async fetch(req,env){try{
    }catch(e){return json({error:e.message},400,extra);}
   }
   return json({error:"Not found"},404,extra);
+ }
+ if(p==="/api/admin/plays"&&method==="PATCH"){
+  if(!await authenticated(req,env,"admin"))return json({error:"Admin login required"},401);
+  try{const raw=await req.text();if(raw.length>8192)return json({error:"Request too large"},413);const b=JSON.parse(raw);return json({run:await editRun(env.DB,b.browser,b.runId,b.index,b)});}
+  catch(e){return json({error:e.message},400);}
  }
  if(p==="/api/admin/plays"&&method==="GET"){
   if(!await authenticated(req,env,"admin"))return json({error:"Admin login required"},401);
