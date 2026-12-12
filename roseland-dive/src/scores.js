@@ -1,4 +1,5 @@
-import { judge, tiers } from "./logic.js";
+import { judge, tiers, norm, validateGame } from "./logic.js";
+import { todayUK } from "./archive.js";
 const native={p:"plankton",c:"tooclever",s:"schooler",r:"rare",d:"deepcut",k:"krillion"};
 export function validBrowser(v){return typeof v==="string"&&/^[a-f0-9]{32}$/.test(v);}
 export function validRun(v){return typeof v==="string"&&/^[A-Za-z0-9_-]{8,128}$/.test(v);}
@@ -69,14 +70,64 @@ export function correctRound(results,index,patch){
  const rounds=results.map((r,i)=>i===index?next:r);
  return {rounds,score:rounds.reduce((n,r)=>n+r.score,0)};
 }
+// Locate the original question by its text, not by its old position after reordering.
+export function addCorrectionAnswer(game,round,index,patch){
+ const k=patch.rarity;
+ if(k==="miss")return {added:false,game};
+ const t=patch.answer.trim(),key=norm(t);
+ if(!key)throw Error("Enter an answer containing letters or numbers");
+ const matches=game.qs.map((q,i)=>({q,i})).filter(({q})=>norm(q.q)===norm(round.promptText));
+ const match=matches.length===1?matches[0]:matches.find(x=>x.i===index);
+ if(!match)throw Error("The original question has changed. Restore its text in the dive editor before adding a correction.");
+ const existing=match.q.a.find(a=>norm(a.t)===key);
+ if(existing)return {added:false,game,canonical:existing.t};
+ const next=JSON.parse(JSON.stringify(game));
+ next.qs[match.i].a.push({t,k,al:[],suggest:[],quip:""});
+ return {added:true,game:validateGame(next),canonical:t};
+}
 export async function editRun(db,browser,id,index,patch){
  if(!validBrowser(browser)||!validRun(id))throw Error("Invalid run");
  const row=await db.prepare("SELECT * FROM dive_runs WHERE browser=? AND run_id=?").bind(browser,id).first();
  if(!row)throw Error("Run not found");
- const {rounds,score}=correctRound(JSON.parse(row.results),index,patch);
+ const before=JSON.parse(row.results);
+ let {rounds,score}=correctRound(before,index,patch);
+ let added=false;
+ if(patch.rarity!=="miss"){
+  const fallback=todayUK(),active=await db.prepare("SELECT g.data, s.dive_date FROM game g LEFT JOIN dive_state s ON s.id=1 WHERE g.id=1").first();
+  const isCurrent=!!active&&(active.dive_date||fallback)===row.edition_date;
+  const edition=isCurrent?active:await db.prepare("SELECT data FROM dives WHERE dive_date=?").bind(row.edition_date).first();
+  if(!edition)throw Error("The original dive no longer exists");
+  const change=addCorrectionAnswer(JSON.parse(edition.data),before[index],index,patch);
+  if(change.canonical&&change.canonical!==rounds[index].answer){
+   ({rounds,score}=correctRound(before,index,{...patch,answer:change.canonical}));
+  }
+  added=change.added;
+  if(added){
+   const data=JSON.stringify(change.game),after=JSON.stringify(rounds),date=row.edition_date;
+   if(data.length>400000)throw Error("Dive is too large");
+   // The batch is transactional. Compare the original game/run snapshots to
+   // avoid overwriting edits made in another admin tab.
+   const currentDate="COALESCE((SELECT dive_date FROM dive_state WHERE id=1),?)";
+   const editionGuard=isCurrent?
+    "EXISTS(SELECT 1 FROM game WHERE id=1 AND data=?) AND "+currentDate+"=?":
+    "EXISTS(SELECT 1 FROM dives WHERE dive_date=? AND data=?) AND "+currentDate+"<>?";
+   const guardArgs=isCurrent?[edition.data,fallback,date]:[date,edition.data,fallback,date];
+   const runGuard="EXISTS(SELECT 1 FROM dive_runs WHERE browser=? AND run_id=? AND results=?)";
+   const steps=[db.prepare("UPDATE dive_runs SET score=?,results=? WHERE browser=? AND run_id=? AND results=? AND "+editionGuard).bind(score,after,browser,id,row.results,...guardArgs)];
+   if(isCurrent){
+    steps.push(db.prepare("UPDATE game SET data=? WHERE id=1 AND data=? AND "+runGuard).bind(data,edition.data,browser,id,after));
+    steps.push(db.prepare("INSERT INTO dives(dive_date,data,invite_only) SELECT ?,?,0 WHERE "+runGuard+" AND EXISTS(SELECT 1 FROM game WHERE id=1 AND data=?) ON CONFLICT(dive_date) DO UPDATE SET data=excluded.data").bind(date,data,browser,id,after,data));
+   }else{
+    steps.push(db.prepare("UPDATE dives SET data=? WHERE dive_date=? AND data=? AND "+runGuard).bind(data,date,edition.data,browser,id,after));
+   }
+   const writes=await db.batch(steps);
+   if(writes.some(w=>w.meta?.changes!==1))throw Error("The dive or result changed. Refresh and retry.");
+   return {...await ownRun(db,browser,id),answerAdded:true};
+  }
+ }
  const write=await db.prepare("UPDATE dive_runs SET score=?,results=? WHERE browser=? AND run_id=? AND results=?").bind(score,JSON.stringify(rounds),browser,id,row.results).run();
  if(write.meta?.changes!==1)throw Error("This result changed. Refresh and retry.");
- return ownRun(db,browser,id);
+ return {...await ownRun(db,browser,id),answerAdded:false};
 }
 
 // Name changes are independent of the player's original public-sharing decision.
