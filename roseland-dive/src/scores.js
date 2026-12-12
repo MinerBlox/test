@@ -42,7 +42,7 @@ export async function comparison(db,date,browser,score){
  return summarize(data.results||[],score,browser);
 }
 export async function leaderboard(db,date){
- const data=await db.prepare("SELECT run_id,name,score,results FROM dive_runs WHERE edition_date=? AND kind='first' AND visibility='public' ORDER BY score DESC,played_at ASC,run_id ASC LIMIT 250").bind(date).all();
+ const data=await db.prepare("SELECT run_id,name,score,results FROM dive_runs WHERE edition_date=? AND kind='first' AND visibility='public' ORDER BY score DESC,played_at ASC,run_id ASC").bind(date).all();
  let rank=0,last=null,i=0;return (data.results||[]).map(r=>{i++;if(r.score!==last)rank=i;last=r.score;
  // Only opted-in records are public; never expose browser identifiers.
  return {rank,name:r.name,score:r.score,results:JSON.parse(r.results).map(x=>({promptText:x.promptText,answer:x.displayAnswer||x.answer||x.rawAnswer||null,tier:x.tier,score:x.score}))};

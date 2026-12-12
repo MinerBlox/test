@@ -1,0 +1,5 @@
+import test from "node:test";import assert from "node:assert/strict";import {normalizeResults,summarize} from "../src/scores.js";
+const game={qs:Array.from({length:7},(_,i)=>({q:"Round "+i,a:[{t:"Example",k:"d",al:[],suggest:[],quip:""}]}))};
+test("recalculate scores, ignoring client points",()=>{const r=normalizeResults(game,game.qs.map((_,i)=>({promptId:"p"+(i+1),answer:i<4?"Example":null,rawAnswer:i<4?"Example":null,score:100})));assert.equal(r.reduce((n,x)=>n+x.score,0),340);assert.equal(r[0].tier,"deepcut");assert.equal(r[6].tier,null)});
+test("reject incomplete round list",()=>assert.throws(()=>normalizeResults(game,[])));
+test("first player has no comparison; tied scores are not beaten",()=>{assert.equal(summarize([{browser:"me",score:340}],340,"me").betterThan,null);const r=summarize([{browser:"me",score:340},{browser:"a",score:200},{browser:"b",score:340},{browser:"c",score:700}],340,"me");assert.equal(r.players,3);assert.equal(r.betterThan,33);assert.equal(r.dist.reduce((a,b)=>a+b,0),4)});
