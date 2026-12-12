@@ -11,5 +11,5 @@ export async function serveMirror(req,env,path){
  const h=new Headers(asset.headers);for(const [k,v] of Object.entries(safety))h.set(k,v);
  h.delete("Set-Cookie");return new Response(asset.body,{status:asset.status,headers:h});
 }
-export function daily(game){return {date:"2099-01-01",dayNumber:1,resetsAt:"2099-12-31T05:00:00.000Z",prompts:game.qs.map((q,i)=>({id:"p"+(i+1),text:q.q}))};}
-export function reveals(game){const names={p:"plankton",c:"tooclever",s:"schooler",r:"rare",d:"deepcut",k:"krillion"},pts={p:10,c:15,s:30,r:60,d:85,k:100};return {date:"2099-01-01",rounds:game.qs.map((q,i)=>({id:"p"+(i+1),promptId:"p"+(i+1),round:"p"+(i+1),text:q.q,promptText:q.q,answers:[...q.a].sort((a,b)=>pts[b.k]-pts[a.k]).map(a=>({answer:a.t,displayAnswer:a.t,tier:names[a.k],score:pts[a.k],quip:a.quip}))}))};}
+export function daily(game){return {date:"2000-01-01",dayNumber:1,resetsAt:"2099-12-31T05:00:00.000Z",prompts:game.qs.map((q,i)=>({id:"p"+(i+1),text:q.q}))};}
+export function reveals(game){const names={p:"plankton",c:"tooclever",s:"schooler",r:"rare",d:"deepcut",k:"krillion"},pts={p:10,c:15,s:30,r:60,d:85,k:100};return {date:"2000-01-01",rounds:game.qs.map((q,i)=>({id:"p"+(i+1),promptId:"p"+(i+1),round:"p"+(i+1),text:q.q,promptText:q.q,answers:[...q.a].sort((a,b)=>pts[b.k]-pts[a.k]).map(a=>({answer:a.t,displayAnswer:a.t,tier:names[a.k],score:pts[a.k],quip:a.quip}))}))};}

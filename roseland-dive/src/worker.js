@@ -4,6 +4,8 @@ import { validateGame, displayTitle, submitAnswer } from "./logic.js";
 import { todayUK, current, validDate, findDive, listDives, publish, saveArchive, editDive, createDive } from "./archive.js";
 import { archiveClient } from "./archive-ui.js";
 import { patchRuntime } from "./runtime-fix.js";
+import { scoreClient, historyAdmin } from "./score-ui.js";
+import { validBrowser, validRun, ownFirst, ownRun, finishRun, decide, comparison, leaderboard, playHistory } from "./scores.js";
 const headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff","X-Robots-Tag":"noindex, nofollow","Content-Security-Policy":"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"};
 const json=(data,status=200,extra={})=>new Response(JSON.stringify(data),{status,headers:{...headers,"Content-Type":"application/json; charset=utf-8",...extra}});
 const html=(data)=>new Response(data,{headers:{...headers,"Content-Type":"text/html; charset=utf-8"}});
@@ -27,12 +29,41 @@ export default {async fetch(req,env){try{
   const entry=await findDive(env.DB,date);if(!entry)return json({error:"Dive not found"},404);
 
   const result=await serveMirror(req,env,p);if(!result.ok||method==="HEAD")return result;
-  const original=brand(await result.text());const changed=original.replace(/<head(?:\s[^>]*)?>/i,m=>m+'<script src="/rd-mirror/archive.js"></script>');
+  const original=brand(await result.text());const changed=original.replace(/<head(?:\s[^>]*)?>/i,m=>m+'<script src="/rd-mirror/archive.js"></script><script src="/rd-mirror/scores.js"></script>');
   const h=new Headers(result.headers);h.delete("Content-Length");h.delete("Content-Encoding");return new Response(changed,{status:result.status,headers:h});
+ }
+ if(method==="GET"&&p==="/rd-mirror/scores.js")return new Response(scoreClient,{headers:{...headers,"Content-Type":"application/javascript; charset=utf-8"}});
+ if(p.startsWith("/api/scores/")){
+  let browser=cookie(req,"rd_browser");const extra={};
+  if(!validBrowser(browser)){browser=crypto.randomUUID().replaceAll("-","");extra["Set-Cookie"]="rd_browser="+browser+"; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=31536000";}
+  const entry=await findDive(env.DB,date);if(!entry)return json({error:"Dive not found"},404,extra);
+  const active=await current(env.DB),isCurrent=active?.date===entry.date&&entry.date===todayUK();
+  if(method==="GET"&&p==="/api/scores/context"){
+   return json({date:entry.date,current:isCurrent,first:await ownFirst(env.DB,browser,entry.date)},200,extra);
+  }
+  if(method==="GET"&&p==="/api/scores/board"){
+   const id=u.searchParams.get("run"),run=validRun(id)?await ownRun(env.DB,browser,id):null;
+   const score=run?.date===entry.date?run.score:0;
+   return json({date:entry.date,comparison:await comparison(env.DB,entry.date,browser,score),leaderboard:await leaderboard(env.DB,entry.date)},200,extra);
+  }
+  if(method==="POST"&&(p==="/api/scores/finish"||p==="/api/scores/decision")){
+   const raw=await req.text();if(raw.length>24000)return json({error:"Request too large"},413,extra);
+   try{const body=JSON.parse(raw);let run;
+    if(p.endsWith("/finish"))run=await finishRun(env.DB,browser,body.runId,entry.date,isCurrent,entry.game,body.results);
+    else{if(!isCurrent)throw Error("Only today's first dive can join the leaderboard");const own=await ownRun(env.DB,browser,body.runId);if(own?.date!==entry.date)throw Error("Invalid dive");run=await decide(env.DB,browser,body.runId,body.name,body.publish===true);}
+    return json({run},200,extra);
+   }catch(e){return json({error:e.message},400,extra);}
+  }
+  return json({error:"Not found"},404,extra);
+ }
+ if(p==="/api/admin/plays"&&method==="GET"){
+  if(!await authenticated(req,env,"admin"))return json({error:"Admin login required"},401);
+  const offset=Math.max(0,Math.min(100000,Number.parseInt(u.searchParams.get("offset")||"0",10)||0));
+  return json(await playHistory(env.DB,date,u.searchParams.get("kind"),offset));
  }
  if(method==="GET"&&p==="/rd-mirror/archive.js")return new Response(archiveClient,{headers:{...headers,"Content-Type":"application/javascript; charset=utf-8"}});
  if(method==="GET"&&p==="/api/dives")return json({dives:await listDives(env.DB)});
- if(method==="GET"&&(p==="/admin"||p==="/admin/"))return html(adminPage);
+ if(method==="GET"&&(p==="/admin"||p==="/admin/"))return html(adminPage.replace("</body>","<script>"+historyAdmin+"</script></body>"));
  // Backwards compatibility for old player clients; no access code needed.
  if(method==="POST"&&p==="/api/access")return json({ok:true});
  if(method==="POST"&&p==="/api/admin/login")return login(req,env,"admin");

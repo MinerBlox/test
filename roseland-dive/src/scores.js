@@ -1,0 +1,56 @@
+import { judge, tiers } from "./logic.js";
+const native={p:"plankton",c:"tooclever",s:"schooler",r:"rare",d:"deepcut",k:"krillion"};
+export function validBrowser(v){return typeof v==="string"&&/^[a-f0-9]{32}$/.test(v);}
+export function validRun(v){return typeof v==="string"&&/^[A-Za-z0-9_-]{8,128}$/.test(v);}
+// Recalculate all points from the edition's answer list, not supplied totals.
+export function normalizeResults(game,results){
+ if(!Array.isArray(results)||results.length!==7||game.qs.length!==7)throw Error("Seven completed rounds required");
+ return game.qs.map((q,i)=>{
+  const r=results[i];if(!r||r.promptId!=="p"+(i+1))throw Error("Invalid round order");
+  const raw=typeof r.rawAnswer==="string"?r.rawAnswer.trim().slice(0,160):null;
+  const typed=typeof r.answer==="string"?r.answer.trim().slice(0,160):"";
+  const hit=typed?judge(q,typed):null;
+  const a=hit?.type==="hit"?hit.answer:null;
+  return {promptId:"p"+(i+1),promptText:q.q,rawAnswer:raw,answer:a?.t??null,displayAnswer:a?.t??null,tier:a?native[a.k]:null,score:a?tiers[a.k].pts:0,quip:a?.quip||""};
+ });
+}
+const decode=r=>r?{runId:r.run_id,date:r.edition_date,playedAt:r.played_at,kind:r.kind,score:r.score,results:JSON.parse(r.results),visibility:r.visibility,name:r.name}:null;
+export async function ownFirst(db,browser,date){return decode(await db.prepare("SELECT * FROM dive_runs WHERE browser=? AND edition_date=? AND kind='first'").bind(browser,date).first());}
+export async function ownRun(db,browser,id){return decode(await db.prepare("SELECT * FROM dive_runs WHERE browser=? AND run_id=?").bind(browser,id).first());}
+export async function finishRun(db,browser,runId,date,isCurrent,game,results){
+ if(!validBrowser(browser)||!validRun(runId))throw Error("Invalid run ID");
+ const existing=await ownRun(db,browser,runId);if(existing){if(existing.date!==date)throw Error("Run belongs to another dive");return existing;}
+ const rounds=normalizeResults(game,results),score=rounds.reduce((n,r)=>n+r.score,0);
+ // One statement classifies and inserts under the unique first-attempt index.
+ await db.prepare("INSERT INTO dive_runs(browser,run_id,edition_date,played_at,kind,score,results,visibility) SELECT ?,?,?,?,CASE WHEN ?=0 THEN 'past' WHEN EXISTS(SELECT 1 FROM dive_runs WHERE browser=? AND edition_date=? AND kind='first') THEN 'replay' ELSE 'first' END,?,?,CASE WHEN ?=1 AND NOT EXISTS(SELECT 1 FROM dive_runs WHERE browser=? AND edition_date=? AND kind='first') THEN 'pending' ELSE 'private' END ON CONFLICT(browser,run_id) DO NOTHING").bind(browser,runId,date,new Date().toISOString(),isCurrent?1:0,browser,date,score,JSON.stringify(rounds),isCurrent?1:0,browser,date).run();
+ return ownRun(db,browser,runId);
+}
+export async function decide(db,browser,id,name,publish){
+ const run=await ownRun(db,browser,id);if(!run||run.kind!=="first"||run.visibility!=="pending")throw Error("This dive cannot be added to the leaderboard");
+ const label=publish&&typeof name==="string"?name.trim():"";
+ if(publish&&(!label||label.length>32||/[\u0000-\u001f\u007f]/.test(label)))throw Error("Enter a display name of 1–32 characters");
+ await db.prepare("UPDATE dive_runs SET visibility=?,name=? WHERE browser=? AND run_id=? AND kind='first' AND visibility='pending'").bind(publish?"public":"private",publish?label:null,browser,id).run();
+ return ownRun(db,browser,id);
+}
+export function summarize(rows,score,browser){
+ const others=rows.filter(r=>r.browser!==browser),dist=Array(15).fill(0);
+ for(const r of rows)dist[Math.min(14,Math.floor(r.score/50))]++;
+ return {players:others.length,betterThan:others.length?Math.round(100*others.filter(r=>r.score<score).length/others.length):null,dist};
+}
+export async function comparison(db,date,browser,score){
+ const data=await db.prepare("SELECT browser,score FROM dive_runs WHERE edition_date=? AND kind='first'").bind(date).all();
+ return summarize(data.results||[],score,browser);
+}
+export async function leaderboard(db,date){
+ const data=await db.prepare("SELECT run_id,name,score,results FROM dive_runs WHERE edition_date=? AND kind='first' AND visibility='public' ORDER BY score DESC,played_at ASC,run_id ASC LIMIT 250").bind(date).all();
+ let rank=0,last=null,i=0;return (data.results||[]).map(r=>{i++;if(r.score!==last)rank=i;last=r.score;
+ // Only opted-in records are public; never expose browser identifiers.
+ return {rank,name:r.name,score:r.score,results:JSON.parse(r.results).map(x=>({promptText:x.promptText,answer:x.displayAnswer||x.answer||x.rawAnswer||null,tier:x.tier,score:x.score}))};
+ });
+}
+export async function playHistory(db,date,kind,offset=0){
+ const where=["1=1"],args=[];if(date){where.push("edition_date=?");args.push(date)}if(["first","replay","past"].includes(kind)){where.push("kind=?");args.push(kind)}
+ const filter=where.join(" AND "), count=await db.prepare("SELECT COUNT(*) AS total FROM dive_runs WHERE "+filter).bind(...args).first();
+ const rows=await db.prepare("SELECT * FROM dive_runs WHERE "+filter+" ORDER BY played_at DESC LIMIT 50 OFFSET ?").bind(...args,offset).all();
+ return {total:count?.total||0,runs:(rows.results||[]).map(decode)};
+}

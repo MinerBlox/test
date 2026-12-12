@@ -17,5 +17,8 @@ export function patchRuntime(source){
  // Hide the obsolete initialization timeout: the local submit/reveal API
  // remains functional even when the original UI hooks cannot attach.
  s=s.replace("throw Error('Original frontend did not initialise. Verify the asset bundle and local API compatibility.');","console.warn('Custom Dive UI hooks did not attach; local answer API remains available.');");
+ // Managed score persistence: the native state is isolated per tab. Do not
+ // restore or reset it on pagehide, and use the actual native date.
+ s=s.replace("window.addEventListener('pagehide',restore,{once:true});","");
  return s;
 }
