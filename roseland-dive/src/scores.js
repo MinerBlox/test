@@ -78,3 +78,22 @@ export async function editRun(db,browser,id,index,patch){
  if(write.meta?.changes!==1)throw Error("This result changed. Refresh and retry.");
  return ownRun(db,browser,id);
 }
+
+// Name changes are independent of the player's original public-sharing decision.
+export async function renameRun(db,browser,id,name){
+ if(!validBrowser(browser)||!validRun(id))throw Error("Invalid run");
+ if(typeof name!=="string")throw Error("Invalid display name");
+ const label=name.trim();
+ if(label.length>32||/[\u0000-\u001f\u007f]/.test(label))throw Error("Display name must be at most 32 characters, without control characters");
+ const run=await ownRun(db,browser,id);if(!run)throw Error("Run not found");
+ if(run.visibility==="public"&&!label)throw Error("Enter a public display name (e.g. Anonymous)");
+ const result=await db.prepare("UPDATE dive_runs SET name=? WHERE browser=? AND run_id=?").bind(label||null,browser,id).run();
+ if(result.meta?.changes!==1)throw Error("Run not found");
+ return ownRun(db,browser,id);
+}
+export async function deleteRun(db,browser,id){
+ if(!validBrowser(browser)||!validRun(id))throw Error("Invalid run");
+ const result=await db.prepare("DELETE FROM dive_runs WHERE browser=? AND run_id=?").bind(browser,id).run();
+ if(result.meta?.changes!==1)throw Error("Run not found");
+ return {ok:true};
+}
