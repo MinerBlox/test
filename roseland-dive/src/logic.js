@@ -19,3 +19,15 @@ export function judge(q,typed){const t=norm(typed);if(!t)return {type:"miss"};co
  if(candidates.length&&(!candidates[1]||candidates[1].d>candidates[0].d))return {type:"suggest",answer:candidates[0].a};
  return {type:"miss"};
 }
+
+const nativeTier={p:"plankton",c:"tooclever",s:"schooler",r:"rare",d:"deepcut",k:"krillion"};
+// Match the native UI's submit response. Corrections still require confirmation.
+export function submitAnswer(game,body){
+ const id=body?.promptId, answer=body?.answer;
+ if(typeof id!=="string"||!/^p[1-7]$/.test(id)||typeof answer!=="string"||answer.length>500)return {accepted:false};
+ const q=game.qs[Number(id.slice(1))-1];if(!q||!answer.trim())return {accepted:false};
+ const result=judge(q,answer);
+ if(result.type==="suggest")return {accepted:false,correction:result.answer.t};
+ if(result.type!=="hit")return {accepted:false};
+ const a=result.answer;return {accepted:true,tier:nativeTier[a.k],score:tiers[a.k].pts,answer:a.t,displayAnswer:a.t,quip:a.quip||""};
+}

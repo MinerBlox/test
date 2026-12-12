@@ -1,8 +1,9 @@
 import { adminPage } from "./pages.js";
 import { isMirrorAsset, serveMirror, daily, reveals } from "./mirror.js";
-import { validateGame, displayTitle } from "./logic.js";
+import { validateGame, displayTitle, submitAnswer } from "./logic.js";
 import { validDate, findDive, listDives, publish, saveArchive } from "./archive.js";
 import { archiveClient, archiveAdmin } from "./archive-ui.js";
+import { patchRuntime } from "./runtime-fix.js";
 const headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff","X-Robots-Tag":"noindex, nofollow","Content-Security-Policy":"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"};
 const json=(data,status=200,extra={})=>new Response(JSON.stringify(data),{status,headers:{...headers,"Content-Type":"application/json; charset=utf-8",...extra}});
 const html=(data)=>new Response(data,{headers:{...headers,"Content-Type":"text/html; charset=utf-8"}});
@@ -49,6 +50,14 @@ export default {async fetch(req,env){try{
   const raw=await req.text();if(raw.length>400000)return json({error:"Game is too large"},413);
   try{const body=JSON.parse(raw);await saveArchive(env.DB,body.date,validateGame(body.game));return json({ok:true});}catch(e){return json({error:e.message},400);}
  }
+ // Native local game fallback: no upstream requests or account/score recording.
+ if(p==="/api/submit"&&method==="POST"){
+  const raw=await req.text();if(raw.length>8192)return json({error:"Submission too large"},413);
+  let body;try{body=JSON.parse(raw);}catch{return json({accepted:false});}
+  const entry=await findDive(env.DB,date);if(!entry)return json({error:"No game published yet"},404);
+  return json(submitAnswer(entry.game,body));
+ }
+ if(method==="POST"&&p==="/api/today/complete")return json({ok:true});
  // Original game API compatibility: custom data only, never proxy upstream.
  if(p.startsWith("/api/")||isMirrorAsset(p)){
   if(method==="GET"&&(p==="/api/today"||p==="/api/reveal"||p.startsWith("/api/reveal/")||/^\/api\/(?:today|daily)(?:\/[^/]+)?\/reveal(?:\/|$)/.test(p))){
@@ -58,7 +67,7 @@ export default {async fetch(req,env){try{
   if((method==="GET"||method==="HEAD")&&isMirrorAsset(p)){
    const result=await serveMirror(req,env,p);
    if(p!=="/rd-mirror/runtime.js"||method==="HEAD"||!result.ok)return result;
-   const h=new Headers(result.headers);h.delete("Content-Length");h.delete("Content-Encoding");return new Response(brand(await result.text()),{status:result.status,headers:h});
+   const h=new Headers(result.headers);h.delete("Content-Length");h.delete("Content-Encoding");return new Response(patchRuntime(brand(await result.text())),{status:result.status,headers:h});
   }
  }
  return json({error:"Not found"},404);
