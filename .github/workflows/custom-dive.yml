@@ -1,0 +1,39 @@
+name: Deploy Custom Dive
+on:
+  push:
+    branches: [roseland-dive]
+    paths:
+      - 'roseland-dive/src/**'
+      - 'roseland-dive/test/**'
+      - 'roseland-dive/schema.sql'
+      - 'roseland-dive/scripts/deploy-existing.mjs'
+      - '.github/workflows/custom-dive.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: custom-dive-production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/roseland-dive'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: roseland-dive
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run tests
+        run: node --test
+      - name: Validate deploy package
+        run: node scripts/deploy-existing.mjs --dry-run
+      - name: Deploy existing Worker
+        run: node scripts/deploy-existing.mjs
+        env:
+          CUSTOM_DIVE_CF_TOKEN: ${{ secrets.CUSTOM_DIVE_CF_TOKEN }}
