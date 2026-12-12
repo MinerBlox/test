@@ -17,3 +17,11 @@ CREATE TABLE IF NOT EXISTS dive_runs (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS dive_runs_first ON dive_runs(browser,edition_date) WHERE kind='first';
 CREATE INDEX IF NOT EXISTS dive_runs_ranking ON dive_runs(edition_date,kind,score DESC);
+
+-- Reversible exclusions; original runs and consent remain intact.
+CREATE TABLE IF NOT EXISTS dive_test_runs (
+ browser TEXT NOT NULL,
+ run_id TEXT NOT NULL,
+ PRIMARY KEY(browser,run_id),
+ FOREIGN KEY(browser,run_id) REFERENCES dive_runs(browser,run_id) ON DELETE CASCADE
+);

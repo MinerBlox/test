@@ -15,9 +15,9 @@ export function normalizeResults(game,results){
   return {promptId:"p"+(i+1),promptText:q.q,rawAnswer:raw,answer:a?.t??null,displayAnswer:a?.t??null,tier:a?native[a.k]:null,score:a?tiers[a.k].pts:0,quip:a?.quip||""};
  });
 }
-const decode=r=>r?{runId:r.run_id,date:r.edition_date,playedAt:r.played_at,kind:r.kind,score:r.score,results:JSON.parse(r.results),visibility:r.visibility,name:r.name}:null;
-export async function ownFirst(db,browser,date){return decode(await db.prepare("SELECT * FROM dive_runs WHERE browser=? AND edition_date=? AND kind='first'").bind(browser,date).first());}
-export async function ownRun(db,browser,id){return decode(await db.prepare("SELECT * FROM dive_runs WHERE browser=? AND run_id=?").bind(browser,id).first());}
+const decode=r=>r?{runId:r.run_id,date:r.edition_date,playedAt:r.played_at,kind:r.kind,score:r.score,results:JSON.parse(r.results),visibility:r.visibility,name:r.name,adminTest:!!r.admin_test}:null;
+export async function ownFirst(db,browser,date){return decode(await db.prepare("SELECT *, EXISTS (SELECT 1 FROM dive_test_runs t WHERE t.browser=dive_runs.browser AND t.run_id=dive_runs.run_id) AS admin_test FROM dive_runs WHERE browser=? AND edition_date=? AND kind='first'").bind(browser,date).first());}
+export async function ownRun(db,browser,id){return decode(await db.prepare("SELECT *, EXISTS (SELECT 1 FROM dive_test_runs t WHERE t.browser=dive_runs.browser AND t.run_id=dive_runs.run_id) AS admin_test FROM dive_runs WHERE browser=? AND run_id=?").bind(browser,id).first());}
 export async function finishRun(db,browser,runId,date,isCurrent,game,results){
  if(!validBrowser(browser)||!validRun(runId))throw Error("Invalid run ID");
  const existing=await ownRun(db,browser,runId);if(existing){if(existing.date!==date)throw Error("Run belongs to another dive");return existing;}
@@ -30,9 +30,10 @@ export async function finishRun(db,browser,runId,date,isCurrent,game,results){
 export async function decide(db,browser,id,name,publish){
  if(!validBrowser(browser)||!validRun(id))throw Error("Invalid run");
  const run=await ownRun(db,browser,id);if(!run||run.kind!=="first")throw Error("This dive cannot be added to the leaderboard");
+ if(publish&&run.adminTest)throw Error("Admin test runs are excluded from the leaderboard");
  const label=publish&&typeof name==="string"?name.trim():"";
  if(publish&&(!label||label.length>32||/[\u0000-\u001f\u007f]/.test(label)))throw Error("Enter a display name of 1–32 characters");
- const write=await db.prepare("UPDATE dive_runs SET visibility=?,name=? WHERE browser=? AND run_id=? AND kind='first' AND visibility=?").bind(publish?"public":"private",publish?label:null,browser,id,run.visibility).run();
+ const write=await db.prepare("UPDATE dive_runs SET visibility=?,name=? WHERE browser=? AND run_id=? AND kind='first' AND visibility=? AND (?=0 OR NOT EXISTS (SELECT 1 FROM dive_test_runs t WHERE t.browser=dive_runs.browser AND t.run_id=dive_runs.run_id))").bind(publish?"public":"private",publish?label:null,browser,id,run.visibility,publish?1:0).run();
  if(write.meta?.changes!==1)throw Error("This result changed. Refresh and try again.");
  return ownRun(db,browser,id);
 }
@@ -51,20 +52,20 @@ export function summarize(rows,score,browser){
  return {mean,spread,sampleSize:rows.length,players:others.length,betterThan:others.length?Math.round(100*others.filter(r=>r.score<score).length/others.length):null,dist};
 }
 export async function comparison(db,date,browser,score){
- const data=await db.prepare("SELECT browser,score FROM dive_runs WHERE edition_date=? AND kind='first'").bind(date).all();
+ const data=await db.prepare("SELECT browser,score FROM dive_runs WHERE edition_date=? AND kind='first' AND NOT EXISTS (SELECT 1 FROM dive_test_runs t WHERE t.browser=dive_runs.browser AND t.run_id=dive_runs.run_id)").bind(date).all();
  return summarize(data.results||[],score,browser);
 }
 export async function leaderboard(db,date){
- const data=await db.prepare("SELECT run_id,name,score,results FROM dive_runs WHERE edition_date=? AND kind='first' AND visibility='public' ORDER BY score DESC,played_at ASC,run_id ASC").bind(date).all();
+ const data=await db.prepare("SELECT run_id,name,score,results FROM dive_runs WHERE edition_date=? AND kind='first' AND visibility='public' AND NOT EXISTS (SELECT 1 FROM dive_test_runs t WHERE t.browser=dive_runs.browser AND t.run_id=dive_runs.run_id) ORDER BY score DESC,played_at ASC,run_id ASC").bind(date).all();
  let rank=0,last=null,i=0;return (data.results||[]).map(r=>{i++;if(r.score!==last)rank=i;last=r.score;
  // Only opted-in records are public; never expose browser identifiers.
  return {rank,name:r.name,score:r.score,results:JSON.parse(r.results).map(x=>({promptText:x.promptText,answer:x.displayAnswer||x.answer||x.rawAnswer||null,tier:x.tier,score:x.score}))};
  });
 }
 export async function playHistory(db,date,kind,offset=0){
- const where=["1=1"],args=[];if(date){where.push("edition_date=?");args.push(date)}if(["first","replay","past"].includes(kind)){where.push("kind=?");args.push(kind)}
+ const where=[kind==="test"?"EXISTS (SELECT 1 FROM dive_test_runs t WHERE t.browser=dive_runs.browser AND t.run_id=dive_runs.run_id)":"NOT EXISTS (SELECT 1 FROM dive_test_runs t WHERE t.browser=dive_runs.browser AND t.run_id=dive_runs.run_id)"],args=[];if(date){where.push("edition_date=?");args.push(date)}if(["first","replay","past"].includes(kind)){where.push("kind=?");args.push(kind)}
  const filter=where.join(" AND "), count=await db.prepare("SELECT COUNT(*) AS total FROM dive_runs WHERE "+filter).bind(...args).first();
- const rows=await db.prepare("SELECT * FROM dive_runs WHERE "+filter+" ORDER BY played_at DESC LIMIT 50 OFFSET ?").bind(...args,offset).all();
+ const rows=await db.prepare("SELECT *, EXISTS (SELECT 1 FROM dive_test_runs t WHERE t.browser=dive_runs.browser AND t.run_id=dive_runs.run_id) AS admin_test FROM dive_runs WHERE "+filter+" ORDER BY played_at DESC LIMIT 50 OFFSET ?").bind(...args,offset).all();
  return {total:count?.total||0,runs:(rows.results||[]).map(r=>({...decode(r),browser:r.browser}))};
 }
 
@@ -98,7 +99,7 @@ export function addCorrectionAnswer(game,round,index,patch){
 }
 export async function editRun(db,browser,id,index,patch){
  if(!validBrowser(browser)||!validRun(id))throw Error("Invalid run");
- const row=await db.prepare("SELECT * FROM dive_runs WHERE browser=? AND run_id=?").bind(browser,id).first();
+ const row=await db.prepare("SELECT *, EXISTS (SELECT 1 FROM dive_test_runs t WHERE t.browser=dive_runs.browser AND t.run_id=dive_runs.run_id) AS admin_test FROM dive_runs WHERE browser=? AND run_id=?").bind(browser,id).first();
  if(!row)throw Error("Run not found");
  const before=JSON.parse(row.results);
  let {rounds,score}=correctRound(before,index,patch);
@@ -158,4 +159,12 @@ export async function deleteRun(db,browser,id){
  const result=await db.prepare("DELETE FROM dive_runs WHERE browser=? AND run_id=?").bind(browser,id).run();
  if(result.meta?.changes!==1)throw Error("Run not found");
  return {ok:true};
+}
+
+export async function tagTestRun(db,browser,id,enabled){
+ if(!validBrowser(browser)||!validRun(id)||typeof enabled!=="boolean")throw Error("Invalid test tag");
+ if(!await ownRun(db,browser,id))throw Error("Run not found");
+ if(enabled)await db.prepare("INSERT INTO dive_test_runs(browser,run_id) VALUES(?,?) ON CONFLICT(browser,run_id) DO NOTHING").bind(browser,id).run();
+ else await db.prepare("DELETE FROM dive_test_runs WHERE browser=? AND run_id=?").bind(browser,id).run();
+ return ownRun(db,browser,id);
 }
