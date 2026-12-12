@@ -26,12 +26,23 @@ export async function finishRun(db,browser,runId,date,isCurrent,game,results){
  await db.prepare("INSERT INTO dive_runs(browser,run_id,edition_date,played_at,kind,score,results,visibility) SELECT ?,?,?,?,CASE WHEN ?=0 THEN 'past' WHEN EXISTS(SELECT 1 FROM dive_runs WHERE browser=? AND edition_date=? AND kind='first') THEN 'replay' ELSE 'first' END,?,?,CASE WHEN ?=1 AND NOT EXISTS(SELECT 1 FROM dive_runs WHERE browser=? AND edition_date=? AND kind='first') THEN 'pending' ELSE 'private' END ON CONFLICT(browser,run_id) DO NOTHING").bind(browser,runId,date,new Date().toISOString(),isCurrent?1:0,browser,date,score,JSON.stringify(rounds),isCurrent?1:0,browser,date).run();
  return ownRun(db,browser,runId);
 }
+// A player can change their own previous choice, but only a first run qualifies.
 export async function decide(db,browser,id,name,publish){
- const run=await ownRun(db,browser,id);if(!run||run.kind!=="first"||run.visibility!=="pending")throw Error("This dive cannot be added to the leaderboard");
+ if(!validBrowser(browser)||!validRun(id))throw Error("Invalid run");
+ const run=await ownRun(db,browser,id);if(!run||run.kind!=="first")throw Error("This dive cannot be added to the leaderboard");
  const label=publish&&typeof name==="string"?name.trim():"";
  if(publish&&(!label||label.length>32||/[\u0000-\u001f\u007f]/.test(label)))throw Error("Enter a display name of 1–32 characters");
- await db.prepare("UPDATE dive_runs SET visibility=?,name=? WHERE browser=? AND run_id=? AND kind='first' AND visibility='pending'").bind(publish?"public":"private",publish?label:null,browser,id).run();
+ const write=await db.prepare("UPDATE dive_runs SET visibility=?,name=? WHERE browser=? AND run_id=? AND kind='first' AND visibility=?").bind(publish?"public":"private",publish?label:null,browser,id,run.visibility).run();
+ if(write.meta?.changes!==1)throw Error("This result changed. Refresh and try again.");
  return ownRun(db,browser,id);
+}
+// Admin may record the player's explicit agreement outside the game.
+export async function publishRun(db,browser,id,name,consentConfirmed){
+ if(consentConfirmed!==true)throw Error("Confirm that the player has agreed to publish their name, score and answers");
+ const run=await ownRun(db,browser,id);
+ if(!run||run.kind!=="first")throw Error("Only an original first attempt can be published");
+ if(run.visibility==="public")throw Error("This run is already public; use Save name instead");
+ return decide(db,browser,id,typeof name==="string"&&name.trim()?name:"Anonymous",true);
 }
 export function summarize(rows,score,browser){
  const others=rows.filter(r=>r.browser!==browser),dist=Array(15).fill(0);

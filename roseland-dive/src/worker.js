@@ -5,7 +5,7 @@ import { todayUK, current, validDate, findDive, listDives, publish, saveArchive,
 import { archiveClient } from "./archive-ui.js";
 import { patchRuntime } from "./runtime-fix.js";
 import { scoreClient, historyAdmin } from "./score-ui.js";
-import { validBrowser, validRun, ownFirst, ownRun, finishRun, decide, comparison, leaderboard, playHistory, editRun, renameRun, deleteRun } from "./scores.js";
+import { validBrowser, validRun, ownFirst, ownRun, finishRun, decide, comparison, leaderboard, playHistory, editRun, renameRun, deleteRun, publishRun } from "./scores.js";
 const headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff","X-Robots-Tag":"noindex, nofollow","Content-Security-Policy":"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"};
 const json=(data,status=200,extra={})=>new Response(JSON.stringify(data),{status,headers:{...headers,"Content-Type":"application/json; charset=utf-8",...extra}});
 const html=(data)=>new Response(data,{headers:{...headers,"Content-Type":"text/html; charset=utf-8"}});
@@ -58,7 +58,7 @@ export default {async fetch(req,env){try{
  }
  if(p==="/api/admin/plays"&&method==="PATCH"){
   if(!await authenticated(req,env,"admin"))return json({error:"Admin login required"},401);
-  try{const raw=await req.text();if(raw.length>8192)return json({error:"Request too large"},413);const b=JSON.parse(raw);if(b.action==="rename")return json({run:await renameRun(env.DB,b.browser,b.runId,b.name)});return json({run:await editRun(env.DB,b.browser,b.runId,b.index,b)});}
+  try{const raw=await req.text();if(raw.length>8192)return json({error:"Request too large"},413);const b=JSON.parse(raw);if(b.action==="rename")return json({run:await renameRun(env.DB,b.browser,b.runId,b.name)});if(b.action==="publish")return json({run:await publishRun(env.DB,b.browser,b.runId,b.name,b.consentConfirmed)});return json({run:await editRun(env.DB,b.browser,b.runId,b.index,b)});}
   catch(e){return json({error:e.message},400);}
  }
  if(p==="/api/admin/plays"&&method==="DELETE"){
