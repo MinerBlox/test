@@ -25,3 +25,6 @@ CREATE TABLE IF NOT EXISTS dive_test_runs (
  PRIMARY KEY(browser,run_id),
  FOREIGN KEY(browser,run_id) REFERENCES dive_runs(browser,run_id) ON DELETE CASCADE
 );
+
+-- Future editions are private until their UK publication date.
+CREATE TABLE IF NOT EXISTS scheduled_dives (dive_date TEXT PRIMARY KEY, data TEXT NOT NULL);

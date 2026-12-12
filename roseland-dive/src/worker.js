@@ -1,7 +1,7 @@
 import { adminPage } from "./admin.js";
 import { isMirrorAsset, serveMirror, daily, reveals } from "./mirror.js";
 import { validateGame, displayTitle, submitAnswer } from "./logic.js";
-import { todayUK, current, validDate, findDive, listDives, publish, saveArchive, editDive, createDive } from "./archive.js";
+import { todayUK, current, validDate, findDive, listDives, publish, saveArchive, editDive, createDive, findAdminDive } from "./archive.js";
 import { archiveClient } from "./archive-ui.js";
 import { patchRuntime } from "./runtime-fix.js";
 import { scoreClient, historyAdmin } from "./score-ui.js";
@@ -84,24 +84,24 @@ export default {async fetch(req,env){try{
  // Authenticated dated editor: reads and writes target the chosen edition.
  if(p==="/api/admin/dives"&&method==="GET"){
   if(!await authenticated(req,env,"admin"))return json({error:"Admin login required"},401);
-  return json({today:todayUK(),dives:await listDives(env.DB)});
+  return json({today:todayUK(),dives:await listDives(env.DB,true)});
  }
  if(p==="/api/admin/dive"){
   if(!await authenticated(req,env,"admin"))return json({error:"Admin login required"},401);
   if(!date)return json({error:"Choose a dive date"},400);
   if(method==="GET"){
-   const entry=await findDive(env.DB,date);if(!entry)return json({error:"Dive not found"},404);
+   const entry=await findAdminDive(env.DB,date);if(!entry)return json({error:"Dive not found"},404);
    return json({...entry,current:(await current(env.DB))?.date===date});
   }
   if(method==="POST"||method==="PUT"){
    const raw=await req.text();if(raw.length>400000)return json({error:"Game is too large"},413);
-   try{const game=validateGame(JSON.parse(raw));if(method==="POST")await createDive(env.DB,date,game);else await editDive(env.DB,date,game);return json({ok:true,date,current:(await current(env.DB))?.date===date});}
+   try{const game=validateGame(JSON.parse(raw));if(method==="POST")await createDive(env.DB,date,game);else await editDive(env.DB,date,game);return json({ok:true,date,current:(await current(env.DB))?.date===date,scheduled:date>todayUK()});}
    catch(e){return json({error:e.message},400);}
   }
  }
  if(p==="/api/admin/game"){
   if(!await authenticated(req,env,"admin"))return json({error:"Admin login required"},401);
-  if(method==="GET"){const row=await env.DB.prepare("SELECT data FROM game WHERE id=1").first();const game=row?JSON.parse(row.data):{title:"Custom Dive",secs:25,qs:[]};game.title=displayTitle(game.title);return json(game);}
+  if(method==="GET"){const entry=await current(env.DB);const game=entry?entry.game:{title:"Custom Dive",secs:25,qs:[]};game.title=displayTitle(game.title);return json(game);}
   if(method==="PUT"){const raw=await req.text();if(raw.length>400000)return json({error:"Game is too large"},413);let game;try{game=validateGame(JSON.parse(raw));}catch(e){return json({error:e.message},400);}await publish(env.DB,game);return json({ok:true});}
  }
  if(p==="/api/admin/archive"&&method==="PUT"){
